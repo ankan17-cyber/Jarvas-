@@ -31,7 +31,7 @@ jobs:
 
       - name: Extract JARVIS project
         run: |
-          unzip -o JARVIS_Android_Phone_Build.zip
+          unzip -o JARVIS_Android_Starter_Project.zip
           test -f JarvisAndroid/settings.gradle.kts
 
       - name: Setup Gradle
