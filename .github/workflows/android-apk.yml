@@ -1,53 +1,96 @@
+import speech_recognition as sr
+import pyttsx3
+import datetime
+import wikipedia
+import webbrowser
+import os
 
-name: Build JARVIS APK
+# Initialize the text-to-speech engine
+engine = pyttsx3.init()
+voices = engine.getProperty('voices')
+# Set voice (0 is usually male, 1 is usually female)
+engine.setProperty('voice', voices[0].id)
+engine.setProperty('rate', 175)  # Speed of speech
 
-on:
-  workflow_dispatch:
-  push:
-    branches:
-      - main
+def speak(audio):
+    """Makes Jarvis speak the provided text."""
+    print(f"Jarvis: {audio}")
+    engine.say(audio)
+    engine.runAndWait()
 
-permissions:
-  contents: read
+def wish_me():
+    """Greets Vijay based on the current time of day."""
+    hour = int(datetime.datetime.now().hour)
+    if 0 <= hour < 12:
+        speak("Good Morning Vijay!")
+    elif 12 <= hour < 18:
+        speak("Good Afternoon Vijay!")
+    else:
+        speak("Good Evening Vijay!")
+    
+    speak("I am Jarvis. How may I assist you today?")
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+def take_command():
+    """Listens to the microphone and converts speech to text."""
+    recognizer = sr.Recognizer()
+    with sr.Microphone() as source:
+        print("\nListening...")
+        recognizer.pause_threshold = 1
+        recognizer.adjust_for_ambient_noise(source, duration=1)
+        audio = recognizer.listen(source)
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+    try:
+        print("Recognizing...")
+        query = recognizer.recognize_google(audio, language='en-in')
+        print(f"Vijay: {query}\n")
+    except Exception:
+        print("Could not understand audio. Please say that again.")
+        return "None"
+    
+    return query.lower()
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+def run_jarvis():
+    wish_me()
+    while True:
+        query = take_command()
 
-      - name: Extract project
-        run: |
-          unzip -q JARVIS_Android_Starter_Project.zip -d extracted
-          find extracted -name settings.gradle.kts -o -name settings.gradle
+        if query == "none":
+            continue
 
-      - name: Locate project
-        run: |
-          PROJECT_DIR=$(dirname "$(find extracted -type f \( -name settings.gradle.kts -o -name settings.gradle \) -print -quit)")
-          test -n "$PROJECT_DIR"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+        # 1. Search Wikipedia
+        if 'wikipedia' in query:
+            speak('Searching Wikipedia...')
+            query = query.replace("wikipedia", "")
+            try:
+                results = wikipedia.summary(query, sentences=2)
+                speak("According to Wikipedia")
+                speak(results)
+            except Exception:
+                speak("Sorry Vijay, I couldn't find anything on Wikipedia for that.")
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        # 2. Open Websites
+        elif 'open youtube' in query:
+            speak("Opening YouTube")
+            webbrowser.open("https://www.youtube.com")
 
-      - name: Build APK
-        run: |
-          cd "$PROJECT_DIR"
-          chmod +x gradlew
-          ./gradlew --no-daemon clean :app:assembleDebug
+        elif 'open google' in query:
+            speak("Opening Google")
+            webbrowser.open("https://www.google.com")
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: JARVIS-APK
-          path: extracted/**/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 7
+        # 3. Check the Time
+        elif 'the time' in query:
+            str_time = datetime.datetime.now().strftime("%I:%M %p")
+            speak(f"Vijay, the current time is {str_time}")
+
+        # 4. Open System Applications (Windows example)
+        elif 'open notepad' in query:
+            speak("Opening Notepad")
+            os.system("notepad.exe")
+
+        # 5. Exit the Program
+        elif 'exit' in query or 'quit' in query or 'sleep' in query:
+            speak("Powering down. Have a great day, Vijay!")
+            break
+
+if __name__ == "__main__":
+    run_jarvis()
