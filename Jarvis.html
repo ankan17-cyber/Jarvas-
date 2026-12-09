@@ -1,0 +1,368 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Jarvis</title>
+<meta name="claude:search" content="A Jarvis-style voice assistant for your phone. Talk or type to ask questions, set timers, do quick maths, keep notes, flip a coin or get a status report, and hear spoken replies. Dark sci-fi heads-up display with a pulsing arc-reactor orb. Similar to Iron Man's J.A.R.V.I.S. or a personal AI butler.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Rajdhani:wght@500;600;700&display=swap">
+<style>
+/* Layout: one-screen HUD. Header strip, orb stage, scrolling transcript, command bar pinned at the bottom. */
+:root{
+  --bg:#05090f; --panel:#0a1520; --line:#143247; --cyan:#5ee7ff; --amber:#ffb347; --fg:#d6f1fb; --muted:#6c90a5;
+  --display:"Rajdhani","Arial Narrow",system-ui,sans-serif; --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  color-scheme:dark;
+}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font:15px/1.5 var(--mono);margin:0;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  padding-block:0;overflow-x:hidden}
+*{box-sizing:border-box}
+#app{height:100%;display:flex;flex-direction:column;gap:10px;max-width:640px;margin:0 auto;padding-block:10px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border-bottom:1px solid var(--line);padding-bottom:8px}
+h1{font:700 22px/1 var(--display);letter-spacing:.32em;margin:0;color:var(--cyan)}
+#clock{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right}
+#stage{display:flex;flex-direction:column;align-items:center;gap:2px;flex:none}
+#orb{width:200px;height:200px;max-width:100%;display:block}
+#status{font:600 13px var(--display);letter-spacing:.28em;text-transform:uppercase;color:var(--muted);min-height:18px}
+#status.on{color:var(--cyan)}
+#timers{display:flex;flex-wrap:wrap;gap:6px;flex:none;min-height:0}
+.timer{display:flex;align-items:center;gap:8px;border:1px solid var(--amber);color:var(--amber);padding:3px 4px 3px 10px;font-size:13px;font-variant-numeric:tabular-nums}
+.timer button{background:none;border:0;color:var(--amber);font:inherit;padding:2px 8px;cursor:pointer}
+#log{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:4px 2px;scroll-behavior:smooth}
+.msg{max-width:92%;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.msg small{display:block;font:600 11px var(--display);letter-spacing:.24em;text-transform:uppercase;margin-bottom:2px}
+.msg.user{align-self:flex-end;text-align:right;color:var(--muted)}
+.msg.user small{color:var(--muted)}
+.msg.jarvis{align-self:flex-start;border-left:2px solid var(--cyan);padding-left:10px;color:var(--fg)}
+.msg.jarvis small{color:var(--cyan)}
+.msg a{color:var(--cyan)}
+#chips{display:flex;gap:8px;overflow-x:auto;flex:none;padding-bottom:2px}
+#chips button{flex:none;background:transparent;border:1px solid var(--line);color:var(--fg);font:500 13px var(--mono);padding:7px 12px;cursor:pointer}
+#chips button:hover{border-color:var(--cyan)}
+form{display:flex;gap:8px;flex:none;align-items:stretch}
+#q{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);color:var(--fg);font:16px var(--mono);padding:12px;outline:none}
+#q:focus{border-color:var(--cyan)}
+.btn{background:var(--panel);border:1px solid var(--line);color:var(--cyan);font:700 14px var(--display);letter-spacing:.14em;padding:0 14px;cursor:pointer;min-width:48px}
+.btn:hover{border-color:var(--cyan)}
+.btn[aria-pressed="true"]{background:var(--cyan);color:var(--bg)}
+.btn.hidden{display:none}
+button:focus-visible,#q:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+@media (max-height:640px){#orb{width:130px;height:130px}}
+@media (prefers-reduced-motion:reduce){#log{scroll-behavior:auto}}
+</style>
+
+<div id="app">
+  <header>
+    <h1>J.A.R.V.I.S.</h1>
+    <div id="clock">--</div>
+  </header>
+  <div id="stage">
+    <canvas id="orb" width="400" height="400" aria-hidden="true"></canvas>
+    <div id="status">Standing by</div>
+  </div>
+  <div id="timers" aria-live="polite"></div>
+  <div id="log" role="log" aria-live="polite"></div>
+  <div id="chips">
+    <button type="button" data-q="status report">Status report</button>
+    <button type="button" data-q="set a timer for 5 minutes">Timer 5 min</button>
+    <button type="button" data-q="tell me a joke">Joke</button>
+    <button type="button" data-q="what can you do">Help</button>
+  </div>
+  <form id="f" autocomplete="off">
+    <button type="button" class="btn hidden" id="mic" aria-pressed="false" aria-label="Speak a command">MIC</button>
+    <input id="q" type="text" placeholder="Ask Jarvis anything" enterkeyhint="send" aria-label="Command">
+    <button type="button" class="btn" id="voice" aria-pressed="true" aria-label="Spoken replies">VOX</button>
+    <button type="submit" class="btn" id="send">SEND</button>
+  </form>
+</div>
+
+<script>
+(function(){
+  var $ = function(id){return document.getElementById(id)};
+  var log=$("log"), q=$("q"), statusEl=$("status"), timersEl=$("timers");
+  var state="idle", voiceOn=true, history=[], timers=[], timerId=0;
+  var reduced = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  /* ---------- storage helpers ---------- */
+  function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}}
+  function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
+  var notes = lsGet("jarvis-notes",[]);
+  try{ var vs=localStorage.getItem("jarvis-vox"); if(vs==="0") voiceOn=false; }catch(e){}
+  $("voice").setAttribute("aria-pressed", String(voiceOn));
+
+  /* ---------- clock ---------- */
+  function tick(){
+    var d=new Date();
+    $("clock").textContent = d.toLocaleDateString([], {weekday:"short",day:"numeric",month:"short"}) + "  " + d.toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
+  }
+  tick(); setInterval(tick, 15000);
+
+  /* ---------- state + orb ---------- */
+  function setState(s, label){
+    state=s;
+    var names={idle:"Standing by",listening:"Listening",thinking:"Thinking",speaking:"Speaking"};
+    statusEl.textContent = label || names[s];
+    statusEl.className = s==="idle" ? "" : "on";
+  }
+  var cv=$("orb"), ctx=cv.getContext("2d"), W=400, t0=performance.now(), amp=0.15;
+  function draw(now){
+    var t=(now-t0)/1000;
+    var target = state==="idle"?0.15 : state==="listening"?0.55 : state==="thinking"?0.8 : 0.95;
+    amp += (target-amp)*0.06;
+    var spd = reduced ? 0.15 : (state==="idle"?0.5 : state==="thinking"?2.4 : 1.2);
+    var pulse = reduced ? 0 : Math.sin(t*(state==="speaking"?9:3))*amp*6;
+    ctx.clearRect(0,0,W,W);
+    var c=W/2, cyan="94,231,255";
+    var g=ctx.createRadialGradient(c,c,4,c,c,120);
+    g.addColorStop(0,"rgba("+cyan+","+(0.35+amp*0.4)+")"); g.addColorStop(1,"rgba("+cyan+",0)");
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(c,c,120,0,6.2832); ctx.fill();
+    ctx.lineCap="butt";
+    var rings=[{r:170,w:2,dash:[60,22],dir:1,a:.8},{r:146,w:1.5,dash:[4,10],dir:-1,a:.55},{r:122,w:5,dash:[40,30],dir:1,a:.9},{r:96+pulse,w:2,dash:[],dir:0,a:.7}];
+    rings.forEach(function(r,i){
+      ctx.save(); ctx.translate(c,c); ctx.rotate(t*spd*r.dir*(0.5+i*0.25));
+      ctx.setLineDash(r.dash); ctx.lineWidth=r.w; ctx.strokeStyle="rgba("+cyan+","+r.a+")";
+      ctx.beginPath(); ctx.arc(0,0,r.r,0,6.2832); ctx.stroke(); ctx.restore();
+    });
+    ctx.setLineDash([]);
+    ctx.fillStyle="rgba("+cyan+","+(0.5+amp*0.5)+")";
+    ctx.beginPath(); ctx.arc(c,c,30+pulse*0.6,0,6.2832); ctx.fill();
+    ctx.fillStyle="#d6f9ff"; ctx.beginPath(); ctx.arc(c,c,13,0,6.2832); ctx.fill();
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+
+  /* ---------- transcript ---------- */
+  function add(who, text){
+    var m=document.createElement("div"); m.className="msg "+who;
+    var s=document.createElement("small"); s.textContent = who==="user" ? "You" : "Jarvis";
+    var b=document.createElement("span"); b.textContent=text;
+    m.appendChild(s); m.appendChild(b); log.appendChild(m);
+    log.scrollTop=log.scrollHeight;
+    return b;
+  }
+  function addLink(who, text, href, label){
+    var b=add(who,text+" ");
+    if(/^https:\/\//.test(href)){
+      var a=document.createElement("a"); a.href=href; a.target="_blank"; a.rel="noopener"; a.textContent=label; b.appendChild(a);
+    }
+    return b;
+  }
+
+  /* ---------- speech out ---------- */
+  var voice=null;
+  function pickVoice(){
+    if(!("speechSynthesis" in window)) return;
+    var vs=speechSynthesis.getVoices();
+    voice = vs.filter(function(v){return /en-GB/i.test(v.lang) && /male|daniel|arthur|oliver/i.test(v.name)})[0]
+         || vs.filter(function(v){return /en-GB/i.test(v.lang)})[0]
+         || vs.filter(function(v){return /^en/i.test(v.lang)})[0] || null;
+  }
+  if("speechSynthesis" in window){ pickVoice(); speechSynthesis.onvoiceschanged=pickVoice; }
+  function say(text){
+    if(!voiceOn || !("speechSynthesis" in window)) { setState("idle"); return; }
+    speechSynthesis.cancel();
+    var clean=String(text).replace(/[*_`#>]/g,"").replace(/\s+/g," ").trim();
+    if(!clean){ setState("idle"); return; }
+    var u=new SpeechSynthesisUtterance(clean.slice(0,900));
+    if(voice) u.voice=voice; u.lang=(voice&&voice.lang)||"en-GB"; u.rate=1; u.pitch=.85;
+    u.onstart=function(){setState("speaking")};
+    u.onend=u.onerror=function(){setState("idle")};
+    speechSynthesis.speak(u);
+  }
+  $("voice").onclick=function(){
+    voiceOn=!voiceOn; this.setAttribute("aria-pressed",String(voiceOn));
+    try{localStorage.setItem("jarvis-vox",voiceOn?"1":"0")}catch(e){}
+    if(!voiceOn && "speechSynthesis" in window){speechSynthesis.cancel(); setState("idle")}
+  };
+
+  /* ---------- timers ---------- */
+  function fmt(s){var m=Math.floor(s/60),r=s%60;return (m<10?"0":"")+m+":"+(r<10?"0":"")+r}
+  function beep(){
+    try{
+      var A=window.AudioContext||window.webkitAudioContext, a=new A();
+      [0,0.25,0.5].forEach(function(d){
+        var o=a.createOscillator(), g=a.createGain(); o.frequency.value=880; o.connect(g); g.connect(a.destination);
+        g.gain.setValueAtTime(0.2,a.currentTime+d); g.gain.exponentialRampToValueAtTime(0.001,a.currentTime+d+0.2);
+        o.start(a.currentTime+d); o.stop(a.currentTime+d+0.2);
+      });
+    }catch(e){}
+  }
+  function renderTimers(){
+    timersEl.textContent="";
+    timers.forEach(function(t){
+      var d=document.createElement("div"); d.className="timer";
+      var s=document.createElement("span"); s.textContent=t.label+" "+fmt(Math.max(0,Math.round((t.end-Date.now())/1000)));
+      var x=document.createElement("button"); x.type="button"; x.textContent="✕"; x.setAttribute("aria-label","Cancel timer");
+      x.onclick=function(){timers=timers.filter(function(y){return y!==t}); renderTimers()};
+      d.appendChild(s); d.appendChild(x); timersEl.appendChild(d);
+    });
+  }
+  function startTimer(sec,label){
+    timers.push({end:Date.now()+sec*1000,label:label});
+    renderTimers();
+    if(!timerId) timerId=setInterval(function(){
+      var now=Date.now();
+      timers.filter(function(t){return t.end<=now}).forEach(function(t){
+        timers=timers.filter(function(y){return y!==t});
+        beep(); var msg="Sir, your "+t.label+" timer is complete."; add("jarvis",msg); say(msg);
+      });
+      renderTimers();
+      if(!timers.length){clearInterval(timerId); timerId=0}
+    },1000);
+  }
+
+  /* ---------- local commands ---------- */
+  var jokes=[
+    "I would tell you a UDP joke, sir, but you might not get it.",
+    "There are 10 kinds of people: those who understand binary and those who don't.",
+    "Why do programmers prefer dark mode? Because light attracts bugs.",
+    "A SQL query walks into a bar, approaches two tables and asks: may I join you?"
+  ];
+  function parseDuration(s){
+    var total=0, m, re=/(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b/g;
+    while((m=re.exec(s))){
+      var n=parseFloat(m[1]), u=m[2][0];
+      total += u==="h"?n*3600 : u==="m"?n*60 : n;
+    }
+    return Math.round(total);
+  }
+  function safeCalc(expr){
+    var e=expr.replace(/[x×]/gi,"*").replace(/÷/g,"/").replace(/\^/g,"**").replace(/,/g,"");
+    if(!/^[\d+\-*/().%\s]+$/.test(e) || !/\d/.test(e)) return null;
+    try{ var v=Function('"use strict";return ('+e+')')(); return (typeof v==="number" && isFinite(v)) ? v : null; }catch(err){ return null; }
+  }
+  function greeting(){var h=new Date().getHours(); return h<12?"Good morning":h<17?"Good afternoon":"Good evening"}
+
+  function local(raw){
+    var s=raw.toLowerCase().replace(/^(hey |ok |okay )?jarvis[,.!:]?\s*/,"").trim();
+    var m;
+    if(!s) return "At your service, sir.";
+    if(/^(hi|hello|hey|yo)\b/.test(s)) return greeting()+", sir. How may I help?";
+    if(/what('?s| is) the time|^time$|current time|what time/.test(s)) return "It is "+new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})+", sir.";
+    if(/what('?s| is) (the )?date|today'?s date|^date$|what day/.test(s)) return "Today is "+new Date().toLocaleDateString([], {weekday:"long",day:"numeric",month:"long",year:"numeric"})+".";
+    if(/what can you do|^help$|capabilit/.test(s)) return "I can tell the time and date, set timers (\"timer 10 minutes\"), do sums (\"calculate 18 * 7\"), keep notes (\"note buy milk\", \"show notes\"), flip a coin, roll a die, give a status report, open searches (\"search best biryani\"), and answer anything else by asking my AI core.";
+    if(m=s.match(/(?:set|start)?\s*(?:a\s+)?(?:timer|alarm)\s*(?:for)?\s*(.+)$/)){
+      var sec=parseDuration(m[1]);
+      if(sec>0){ startTimer(sec, describe(sec)); return "Timer set for "+describe(sec)+", sir."; }
+    }
+    if(m=s.match(/^(?:calculate|calc|compute|what('?s| is))\s+(.+?)\??$/)){
+      var v=safeCalc(m[m.length-1]); if(v!==null) return "That comes to "+(Math.round(v*1e8)/1e8)+".";
+    }
+    if(/^[\d+\-*/().%\s^x×÷]+$/.test(s) && /[+\-*/^x×÷]/.test(s)){
+      var v2=safeCalc(s); if(v2!==null) return "That comes to "+(Math.round(v2*1e8)/1e8)+".";
+    }
+    if(/flip a coin|coin toss|heads or tails/.test(s)) return Math.random()<.5?"Heads, sir.":"Tails, sir.";
+    if(/roll (a )?(die|dice)/.test(s)) return "You rolled a "+(1+Math.floor(Math.random()*6))+".";
+    if(/joke/.test(s)) return jokes[Math.floor(Math.random()*jokes.length)];
+    if(m=s.match(/^(?:note|remember|add note|take a note)[:,]?\s+(.+)$/)){
+      notes.push({t:m[1],d:Date.now()}); lsSet("jarvis-notes",notes); return "Noted, sir: "+m[1];
+    }
+    if(/^(show|read|list)( my)? notes$/.test(s)) return notes.length ? "Your notes:\n"+notes.map(function(n,i){return (i+1)+". "+n.t}).join("\n") : "You have no notes saved.";
+    if(/^(clear|delete) (my )?notes$/.test(s)){ notes=[]; lsSet("jarvis-notes",notes); return "All notes cleared."; }
+    if(/^cancel (all )?timers?$/.test(s)){ timers=[]; renderTimers(); return "Timers cancelled."; }
+    if(/status report|status|good (morning|evening|afternoon)|daily brief/.test(s)) return {status:true};
+    if(m=s.match(/^(?:search(?: for)?|google|look up)\s+(.+)$/)) return {link:"https://www.google.com/search?q="+encodeURIComponent(m[1]), text:"Searching for \""+m[1]+"\". ", label:"Open results"};
+    if(m=s.match(/^open\s+(youtube|google|maps|gmail|whatsapp web|wikipedia)$/)){
+      var map={youtube:"https://www.youtube.com",google:"https://www.google.com",maps:"https://maps.google.com",gmail:"https://mail.google.com","whatsapp web":"https://web.whatsapp.com",wikipedia:"https://www.wikipedia.org"};
+      return {link:map[m[1]], text:"Opening "+m[1]+". ", label:"Tap to open"};
+    }
+    return null;
+  }
+  function describe(sec){
+    var h=Math.floor(sec/3600), mi=Math.floor(sec%3600/60), s=sec%60, p=[];
+    if(h)p.push(h+(h>1?" hours":" hour")); if(mi)p.push(mi+(mi>1?" minutes":" minute")); if(s)p.push(s+(s>1?" seconds":" second"));
+    return p.join(" ");
+  }
+  function statusReport(cb){
+    var parts=[greeting()+", sir. It is "+new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})+" on "+new Date().toLocaleDateString([], {weekday:"long",day:"numeric",month:"long"})+"."];
+    parts.push(navigator.onLine?"Network connection is online.":"Network connection is offline.");
+    if(timers.length) parts.push(timers.length+" timer"+(timers.length>1?"s":"")+" running.");
+    if(notes.length) parts.push("You have "+notes.length+" saved note"+(notes.length>1?"s":"")+".");
+    if(navigator.getBattery){
+      navigator.getBattery().then(function(b){parts.push("Battery is at "+Math.round(b.level*100)+" percent"+(b.charging?" and charging.":"."));cb(parts.join(" "))},function(){cb(parts.join(" "))});
+    } else cb(parts.join(" "));
+  }
+
+  /* ---------- AI core (sample) ---------- */
+  var samplePromise=null;
+  function getSample(){
+    if(!samplePromise) samplePromise=(window.claude && claude.use ? claude.use("sample") : Promise.resolve(null)).catch(function(){return null});
+    return samplePromise;
+  }
+  var persona="You are J.A.R.V.I.S., a dry-witted, loyal British AI butler running on the user's phone. Address the user as 'sir' occasionally, not every line. Replies are read aloud and shown on a small screen: keep them under 60 words, plain text only, no markdown, no lists unless asked. Be accurate; if you do not know something or need live data you do not have, say so briefly.";
+  function askCore(text){
+    setState("thinking");
+    var out=add("jarvis","…");
+    getSample().then(function(sample){
+      if(!sample){ out.textContent="My AI core is offline in this view, sir. Local commands still work; type \"help\"."; setState("idle"); return; }
+      var transcript=history.slice(-8).map(function(h){return (h.r==="u"?"User: ":"Jarvis: ")+h.t}).join("\n");
+      var prompt=persona+"\n\nConversation so far:\n"+(transcript||"(none)")+"\n\nUser: "+text+"\nJarvis:";
+      return sample(prompt,{cache:false,modelTier:"quick",onText:function(o){out.textContent=o.text; log.scrollTop=log.scrollHeight}}).then(function(res){
+        var ans=(res&&res.text||"").trim()||"I have no answer to that, sir.";
+        out.textContent=ans; history.push({r:"u",t:text},{r:"j",t:ans}); say(ans);
+      });
+    }).catch(function(e){
+      var code=e&&e.code;
+      out.textContent = code==="not_granted" ? "Permission for my AI core was declined, sir. Local commands still work." :
+                        code==="rate_limited" ? "I am being rate limited, sir. Please wait a moment." :
+                        "I could not reach my AI core. Please try again.";
+      setState("idle");
+    });
+  }
+
+  /* ---------- dispatcher ---------- */
+  function handle(text){
+    text=text.trim(); if(!text) return;
+    add("user",text);
+    var r=local(text);
+    if(r===null){ askCore(text); return; }
+    if(typeof r==="object" && r.status){
+      setState("thinking");
+      statusReport(function(msg){add("jarvis",msg); say(msg)});
+      return;
+    }
+    if(typeof r==="object" && r.link){ addLink("jarvis",r.text,r.link,r.label); say(r.text); return; }
+    add("jarvis",r); say(r);
+  }
+  $("f").addEventListener("submit",function(e){
+    e.preventDefault(); var v=q.value; q.value="";
+    if("speechSynthesis" in window) speechSynthesis.cancel();
+    handle(v);
+  });
+  $("chips").addEventListener("click",function(e){
+    var b=e.target.closest("button"); if(b) handle(b.getAttribute("data-q"));
+  });
+
+  /* ---------- voice input (dictation) ---------- */
+  var dict=null, listening=false, heard="";
+  var micBtn=$("mic");
+  (window.claude && claude.use ? claude.use("dictation") : Promise.resolve(null)).then(function(d){
+    if(!d) return;
+    dict=d; micBtn.classList.remove("hidden");
+    d.onPartial(function(o){ q.value=(heard+" "+o.text).trim() });
+    d.onFinal(function(o){ heard=(heard+" "+o.text).trim(); q.value=heard });
+    d.onState(function(o){
+      listening = o.state==="listening";
+      micBtn.setAttribute("aria-pressed",String(listening));
+      if(listening){ setState("listening") }
+      else {
+        if(state==="listening") setState("idle");
+        var v=(heard||q.value).trim(); heard="";
+        if(v){ q.value=""; handle(v); }
+      }
+    });
+  }).catch(function(){});
+  micBtn.addEventListener("click",function(){
+    if(!dict) return;
+    if("speechSynthesis" in window) speechSynthesis.cancel();
+    if(listening){ dict.stop().catch(function(){}); return; }
+    heard=""; q.value="";
+    dict.start().catch(function(e){
+      if(e && e.code==="not_granted"){ micBtn.classList.add("hidden"); add("jarvis","Microphone access was declined, sir. You can still type commands."); }
+    });
+  });
+
+  /* ---------- opening line ---------- */
+  add("jarvis", greeting()+", sir. Type or tap MIC to give a command. Try \"status report\".");
+})();
+</script>
+
+</body></html>
